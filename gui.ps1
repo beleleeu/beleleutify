@@ -8,13 +8,13 @@ $MpvPath   = 'C:\Program Files\MPV Player\mpv.exe'
 $YtdlpPath = 'C:\Users\Usuario\AppData\Local\Microsoft\WinGet\Packages\yt-dlp.yt-dlp_Microsoft.Winget.Source_8wekyb3d8bbwe\yt-dlp.exe'
 if (-not (Test-Path $YtdlpPath)) { $c = Get-Command yt-dlp -ErrorAction SilentlyContinue; if ($c) { $YtdlpPath = $c.Source } }
 if (-not (Test-Path $MpvPath)) {
-    [System.Windows.Forms.MessageBox]::Show('Nao encontrei o mpv. Instale com: winget install shinchiro.mpv', 'Musica Leve') | Out-Null
+    [System.Windows.Forms.MessageBox]::Show('Nao encontrei o mpv. Instale com: winget install shinchiro.mpv', 'beleleutify') | Out-Null
     return
 }
 
 $script:MpvPath   = $MpvPath
 $script:YtdlpPath = $YtdlpPath
-$script:pipe      = "musicaleve-gui-$PID"
+$script:pipe      = "beleleutify-gui-$PID"
 $script:mpvProc   = $null
 $script:ids       = @()
 $script:titles    = @()
@@ -141,7 +141,7 @@ function Finish-Radio {
 
 # ---------- janela ----------
 $form = New-Object Windows.Forms.Form
-$form.Text = 'Musica Leve'
+$form.Text = 'beleleutify'
 $form.ClientSize = New-Object Drawing.Size(560, 480)
 $form.MinimumSize = New-Object Drawing.Size(460, 380)
 $form.BackColor = $bg; $form.ForeColor = $fg; $form.Font = $font
@@ -218,8 +218,9 @@ $doSearch = {
     if (-not $q) { return }
     $list.Items.Clear()
     $link = $q -match '^https?://'
-    $target = if ($link) { $q } else { 'ytsearch20:' + $q }
-    $end = if ($link) { 100 } else { 20 }
+    $script:lastQuery = $q; $script:lastLink = $link
+    $target = if ($link) { $q } else { 'ytsearch30:' + $q }
+    $end = if ($link) { 100 } else { 30 }
     $script:searchTmp = [IO.Path]::GetTempFileName()
     $args = @(
         '--ignore-config', '--flat-playlist', '--playlist-end', "$end", '--encoding', 'utf-8',
@@ -237,15 +238,36 @@ function Finish-Search {
     Remove-Item $script:searchTmp -ErrorAction SilentlyContinue
     $script:searchProc = $null
     $ids = @(); $titles = @()
+    $rows = @(); $n = 0
+    function Norm($s) { (($s.ToLower().Normalize([Text.NormalizationForm]::FormD)) -replace '\p{Mn}', '') }
+    $qw = @(((Norm $script:lastQuery) -split '\W+') | Where-Object { $_ })
     foreach ($line in ($txt -split "`r?`n")) {
         if (-not $line) { continue }
         $parts = $line -split '\|\|\|', 3
         if ($parts.Count -lt 3) { continue }
         $id = $parts[0]
         if ($id.Length -ne 11 -or $id -notmatch '^[A-Za-z0-9_-]{11}$') { continue }
-        $ids += $id
-        $titles += $parts[2]
-        $disp = if ($parts[1]) { "$($parts[2])  ($($parts[1]))" } else { $parts[2] }
+        $n++
+        $score = -$n * 0.1                      # mantem a ordem do YouTube como desempate
+        if (-not $script:lastLink) {
+            $t = Norm $parts[2]
+            foreach ($w in $qw) { if ($t.Contains($w)) { $score += 3 } }
+            if ($t -match 'official audio|audio oficial|official video|clipe oficial|- topic') { $score += 2 }
+            foreach ($bad in 'ao vivo','live','cover','reaction','react','karaoke','podcast','tutorial','remix','instrumental','tiny desk','entrevista','como tocar','aula') {
+                if ($t.Contains($bad) -and -not ($qw -contains $bad)) { $score -= 4 }
+            }
+            $p = @($parts[1] -split ':')       # duracao: >=10 min ou >=1h perde pontos; <1 min tambem
+            if ($p.Count -ge 3) { $score -= 5 }
+            elseif ($p.Count -eq 2 -and [int]$p[0] -ge 10) { $score -= 5 }
+            elseif ($p.Count -eq 1 -and $parts[1]) { $score -= 3 }
+        }
+        $rows += [pscustomobject]@{ Id = $id; Title = $parts[2]; Dur = $parts[1]; Score = $score }
+    }
+    if (-not $script:lastLink) { $rows = @($rows | Sort-Object Score -Descending) }
+    foreach ($r in $rows) {
+        $ids += $r.Id
+        $titles += $r.Title
+        $disp = if ($r.Dur) { "$($r.Title)  ($($r.Dur))" } else { $r.Title }
         [void]$list.Items.Add($disp)
     }
     $script:ids = $ids; $script:titles = $titles

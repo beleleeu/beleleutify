@@ -1,4 +1,4 @@
-// Musica Leve: janela Win32 pura. Busca com yt-dlp, toca so o audio com mpv.
+// beleleutify: janela Win32 pura. Busca com yt-dlp, toca so o audio com mpv.
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
@@ -275,10 +275,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR args, int show) {
     dpi = GetDpiForSystem();
     if (!locate(L"%ProgramFiles%\\MPV Player\\mpv.exe", L"mpv.exe", mpvPath) ||
         !locate(L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Packages\\yt-dlp.yt-dlp_Microsoft.Winget.Source_8wekyb3d8bbwe\\yt-dlp.exe", L"yt-dlp.exe", ytPath)) {
-        MessageBoxW(NULL, L"Falta o mpv ou o yt-dlp. Instale com:\n\nwinget install shinchiro.mpv\nwinget install yt-dlp.yt-dlp", L"Música Leve", MB_ICONERROR);
+        MessageBoxW(NULL, L"Falta o mpv ou o yt-dlp. Instale com:\n\nwinget install shinchiro.mpv\nwinget install yt-dlp.yt-dlp", L"beleleutify", MB_ICONERROR);
         return 1;
     }
-    swprintf_s(pipeName, 64, L"\\\\.\\pipe\\musicaleve-%lu", GetCurrentProcessId());
+    swprintf_s(pipeName, 64, L"\\\\.\\pipe\\beleleutify-%lu", GetCurrentProcessId());
     job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = { 0 };
     li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -286,9 +286,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR args, int show) {
 
     INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&ic);
-    WNDCLASSW wc = { 0, proc, 0, 0, hi, LoadIconW(NULL, IDI_APPLICATION), LoadCursorW(NULL, IDC_ARROW), (HBRUSH)(COLOR_BTNFACE + 1), NULL, L"MusicaLeve" };
+    WNDCLASSW wc = { 0, proc, 0, 0, hi, LoadIconW(NULL, IDI_APPLICATION), LoadCursorW(NULL, IDC_ARROW), (HBRUSH)(COLOR_BTNFACE + 1), NULL, L"beleleutify" };
     RegisterClassW(&wc);
-    wnd = CreateWindowW(L"MusicaLeve", L"Música Leve", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, S(560), S(480), NULL, NULL, hi, NULL);
+    wnd = CreateWindowW(L"beleleutify", L"beleleutify", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, S(560), S(480), NULL, NULL, hi, NULL);
     edit = mk(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, ID_EDIT);
     go = mk(L"BUTTON", L"Buscar", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
     list = mk(L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, ID_LIST);

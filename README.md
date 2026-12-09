@@ -1,4 +1,4 @@
-# Música Leve
+# beleleutify
 
 Player leve para ouvir **áudio do YouTube sem anúncios** no Windows. Não abre o site nem o vídeo — toca só o melhor áudio, usando [mpv](https://mpv.io) + [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
@@ -7,7 +7,7 @@ Player leve para ouvir **áudio do YouTube sem anúncios** no Windows. Não abre
 | Arquivo | O que é |
 |---|---|
 | `gui.ps1` | Interface gráfica (PowerShell/WinForms): busca, lista, Anterior/Pausar/Próxima, volume e modo **Rádio**. Versão principal. |
-| `Musica.cmd` | Versão só de terminal, bem mais leve (só o mpv). |
+| `beleleutify.cmd` | Versão só de terminal, bem mais leve (só o mpv). |
 | `main.c` | Versão em C nativa (a mais leve). Compila com `build.bat`, mas alguns antivírus apagam o `.exe` como falso positivo. |
 | `build.bat` | Compila o `main.c` com o MSVC do Visual Studio. |
 
@@ -39,7 +39,7 @@ Dica: busca curta acha melhor (`tim maia ela partiu` em vez da frase inteira).
 ## Versão terminal
 
 ```powershell
-.\Musica.cmd
+.\beleleutify.cmd
 ```
 
 Digite a música ou cole um link; dentro do mpv, `espaço` pausa, `9`/`0` mudam o volume, `q` passa para a próxima.

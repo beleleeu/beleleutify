@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title Musica Leve
+title beleleutify
 set "MPV=C:\Program Files\MPV Player\mpv.com"
 set "YTDLP=C:\Users\Usuario\AppData\Local\Microsoft\WinGet\Packages\yt-dlp.yt-dlp_Microsoft.Winget.Source_8wekyb3d8bbwe\yt-dlp.exe"
 if not exist "%MPV%" ( echo Falta o mpv. Rode: winget install shinchiro.mpv & pause & exit /b )
