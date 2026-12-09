@@ -10,17 +10,21 @@
 #define MAXR 100
 #define WM_RESULTS (WM_APP + 1)
 #define WM_STATE (WM_APP + 2)
-enum { ID_EDIT = 100, ID_LIST, ID_PREV, ID_PAUSE, ID_NEXT, ID_VOL, ID_STATUS };
+#define WM_RADIO (WM_APP + 3)
+enum { ID_EDIT = 100, ID_LIST, ID_PREV, ID_PAUSE, ID_NEXT, ID_VOL, ID_STATUS, ID_RADIO };
 
 typedef struct { char id[16]; WCHAR text[300]; } Item;
-typedef struct { int n, dead; Item it[MAXR]; } Results;
+typedef struct { int n, dead, gen; Item it[MAXR]; } Results;
 typedef struct { int pos, t, d, paused; } State;
+typedef struct { int gen; char id[16]; } RadioArg;
 
-static HWND wnd, edit, go, list, prevB, pauseB, nextB, vol, status;
+static HWND wnd, edit, go, list, prevB, pauseB, nextB, radioB, vol, status;
 static HANDLE job, mpv;
 static WCHAR mpvPath[MAX_PATH], ytPath[MAX_PATH], pipeName[64];
 static Item shown[MAXR], queue[MAXR];
-static int nShown, nQueue, autoplay, busy, dpi = 96;
+static int nShown, nQueue, autoplay, busy, radioGen, dpi = 96;
+
+static void startRadio(const char *id);
 
 static int S(int v) { return MulDiv(v, dpi, 96); }
 static int exists(const WCHAR *p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
@@ -92,6 +96,19 @@ static int startMpv(void) {
 static void play(int i) {
     if (i < 0 || i >= nShown) return;
     if (!startMpv()) { SetWindowTextW(status, L"Não consegui abrir o mpv."); return; }
+    radioGen++;                                     // invalida radio que ainda estava buscando
+    if (SendMessageW(radioB, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+        char one[200];
+        nQueue = 1;
+        queue[0] = shown[i];
+        sprintf_s(one, sizeof one,
+            "{\"command\":[\"loadfile\",\"https://www.youtube.com/watch?v=%s\",\"replace\"]}\n"
+            "{\"command\":[\"set_property\",\"pause\",false]}\n", shown[i].id);
+        sendMpv(one);
+        SetWindowTextW(status, L"Montando rádio (buscando parecidas)...");
+        startRadio(shown[i].id);
+        return;
+    }
     nQueue = nShown - i;
     memcpy(queue, shown + i, nQueue * sizeof(Item));
     static char b[MAXR * 128];
@@ -142,17 +159,8 @@ static DWORD WINAPI poller(void *arg) {
     }
 }
 
-// ---------- busca ----------
-static DWORD WINAPI searcher(void *arg) {
-    WCHAR *q = arg;
-    Results *res = calloc(1, sizeof *res);
-    int link = !_wcsnicmp(q, L"http://", 7) || !_wcsnicmp(q, L"https://", 8);
-    static WCHAR cmd[2048];
-    swprintf_s(cmd, 2048,
-        L"\"%s\" --ignore-config --flat-playlist --playlist-end %d --encoding utf-8 --no-warnings --js-runtimes node"
-        L" --print \"%%(id)s\t%%(duration_string|)s\t%%(title)s\" -- \"%s%s\"",
-        ytPath, link ? MAXR : 20, link ? L"" : L"ytsearch20:", q);
-    free(q);
+// ---------- yt-dlp: roda um comando e le a lista (id, duracao, titulo) ----------
+static void runYt(WCHAR *cmd, Results *res) {
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     HANDLE rd, wr;
     CreatePipe(&rd, &wr, &sa, 0);
@@ -184,8 +192,46 @@ static DWORD WINAPI searcher(void *arg) {
         res->n++;
     }
     free(buf);
+}
+
+// ---------- busca ----------
+static DWORD WINAPI searcher(void *arg) {
+    WCHAR *q = arg;
+    Results *res = calloc(1, sizeof *res);
+    int link = !_wcsnicmp(q, L"http://", 7) || !_wcsnicmp(q, L"https://", 8);
+    static WCHAR cmd[2048];
+    swprintf_s(cmd, 2048,
+        L"\"%s\" --ignore-config --flat-playlist --playlist-end %d --encoding utf-8 --no-warnings --js-runtimes node"
+        L" --print \"%%(id)s\t%%(duration_string|)s\t%%(title)s\" -- \"%s%s\"",
+        ytPath, link ? MAXR : 20, link ? L"" : L"ytsearch20:", q);
+    free(q);
+    runYt(cmd, res);
     PostMessageW(wnd, WM_RESULTS, 0, (LPARAM)res);
     return 0;
+}
+
+// ---------- radio: Mix do YouTube (musicas parecidas) ----------
+static DWORD WINAPI radioer(void *arg) {
+    RadioArg *a = arg;
+    Results *res = calloc(1, sizeof *res);
+    res->gen = a->gen;
+    WCHAR cmd[2048], id[16];
+    MultiByteToWideChar(CP_UTF8, 0, a->id, -1, id, 16);
+    swprintf_s(cmd, 2048,
+        L"\"%s\" --ignore-config --flat-playlist --playlist-end 30 --encoding utf-8 --no-warnings --js-runtimes node"
+        L" --print \"%%(id)s\t%%(duration_string|)s\t%%(title)s\" -- \"https://www.youtube.com/watch?v=%s&list=RD%s\"",
+        ytPath, id, id);
+    free(a);
+    runYt(cmd, res);
+    PostMessageW(wnd, WM_RADIO, 0, (LPARAM)res);
+    return 0;
+}
+
+static void startRadio(const char *id) {
+    RadioArg *a = calloc(1, sizeof *a);
+    a->gen = radioGen;
+    strcpy_s(a->id, 16, id);
+    CloseHandle(CreateThread(NULL, 0, radioer, a, 0, NULL));
 }
 
 static void search(void) {
@@ -217,14 +263,15 @@ static void layout(int w, int h) {
     MoveWindow(prevB, m, y, S(80), b, TRUE);
     MoveWindow(pauseB, m + S(86), y, S(80), b, TRUE);
     MoveWindow(nextB, m + S(172), y, S(80), b, TRUE);
-    MoveWindow(vol, m + S(262), y, w - 2 * m - S(262), b, TRUE);
+    MoveWindow(radioB, m + S(262), y, S(70), b, TRUE);
+    MoveWindow(vol, m + S(340), y, w - 2 * m - S(340), b, TRUE);
 }
 
 static void control(int id) {
     if (id == ID_PREV) sendMpv("{\"command\":[\"playlist-prev\"]}\n");
     if (id == ID_PAUSE) sendMpv("{\"command\":[\"cycle\",\"pause\"]}\n");
     if (id == ID_NEXT) sendMpv("{\"command\":[\"playlist-next\"]}\n");
-}
+}   // ID_RADIO e um checkbox automatico: nada a fazer no clique
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
@@ -254,8 +301,26 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         autoplay = 0;
         free(r);
         return 0; }
+    case WM_RADIO: {
+        Results *r = (Results *)lp;
+        // so anexa se ainda for o mesmo radio (nao trocou de musica nem buscou de novo)
+        if (r->gen == radioGen && r->n > 0 && nQueue == 1 && mpvAlive()) {
+            static char b[MAXR * 128];
+            int n = 0, add = 0;
+            for (int k = 0; k < r->n && nQueue < MAXR; k++) {
+                if (!strcmp(r->it[k].id, queue[0].id)) continue;   // a que ja esta tocando
+                queue[nQueue++] = r->it[k];
+                n += sprintf_s(b + n, sizeof b - n,
+                    "{\"command\":[\"loadfile\",\"https://www.youtube.com/watch?v=%s\",\"append\"]}\n", r->it[k].id);
+                add++;
+            }
+            if (add) sendMpv(b);
+        }
+        free(r);
+        return 0; }
     case WM_STATE: {
         State *s = (State *)lp;
+        SetWindowTextW(pauseB, s->paused ? L"Continuar" : L"Pausar");
         if (!busy && s->pos >= 0 && s->pos < nQueue) {
             WCHAR b[400];
             if (s->t < 0) swprintf_s(b, 400, L"Carregando: %s", queue[s->pos].text);
@@ -296,6 +361,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR args, int show) {
     prevB = mk(L"BUTTON", L"Anterior", WS_TABSTOP, ID_PREV);
     pauseB = mk(L"BUTTON", L"Pausar", WS_TABSTOP, ID_PAUSE);
     nextB = mk(L"BUTTON", L"Próxima", WS_TABSTOP, ID_NEXT);
+    radioB = mk(L"BUTTON", L"Rádio", WS_TABSTOP | BS_AUTOCHECKBOX, ID_RADIO);
     vol = mk(TRACKBAR_CLASSW, L"", WS_TABSTOP | TBS_NOTICKS, ID_VOL);
     SendMessageW(vol, TBM_SETPOS, TRUE, 70);
     SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)L"Nome da música ou link");

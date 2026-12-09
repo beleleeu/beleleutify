@@ -184,11 +184,12 @@ function New-Btn($text, $x) {
 }
 $btnPrev  = New-Btn 'Anterior' 12
 $btnPause = New-Btn 'Pausar' 90
-$btnNext  = New-Btn 'Proxima' 168
+$btnPause.Width = 86
+$btnNext  = New-Btn 'Proxima' 182
 
 $chkRadio = New-Object Windows.Forms.CheckBox
 $chkRadio.Text = 'Radio'
-$chkRadio.Location = New-Object Drawing.Point(248, ($ch - 60))
+$chkRadio.Location = New-Object Drawing.Point(268, ($ch - 60))
 $chkRadio.Size = New-Object Drawing.Size(64, 24)
 $chkRadio.Anchor = 'Bottom,Left'
 $chkRadio.Add_CheckedChanged({ $script:radio = $chkRadio.Checked })
@@ -196,8 +197,8 @@ $form.Controls.Add($chkRadio)
 
 $vol = New-Object Windows.Forms.TrackBar
 $vol.Minimum = 0; $vol.Maximum = 100; $vol.Value = 70; $vol.TickStyle = 'None'
-$vol.Location = New-Object Drawing.Point(318, ($ch - 64))
-$vol.Size = New-Object Drawing.Size(($cw - 330), 30)
+$vol.Location = New-Object Drawing.Point(338, ($ch - 64))
+$vol.Size = New-Object Drawing.Size(($cw - 350), 30)
 $vol.Anchor = 'Bottom,Left,Right'
 $form.Controls.Add($vol)
 
@@ -294,6 +295,7 @@ $timer.Add_Tick({
         $t = if ($st.ContainsKey(2) -and $st[2] -ne 'null') { [int][double]$st[2] } else { -1 }
         $d = if ($st.ContainsKey(3) -and $st[3] -ne 'null') { [int][double]$st[3] } else { 0 }
         $paused = $st.ContainsKey(4) -and $st[4] -match 'true'
+        $btnPause.Text = if ($paused) { 'Continuar' } else { 'Pausar' }
         if ($t -lt 0) {
             $status.Text = 'Carregando: ' + $script:qTitles[$pos]
         } else {
@@ -302,6 +304,7 @@ $timer.Add_Tick({
         }
     } elseif ($script:qTitles.Count -and $pos -lt 0) {
         $status.Text = 'Fim da lista.'
+        $btnPause.Text = 'Pausar'
         $script:qTitles = @()
     }
 })
