@@ -18,7 +18,6 @@ $script:pipe      = "beleleutify-gui-$PID"
 $script:mpvProc   = $null
 $script:ids       = @()
 $script:titles    = @()
-$script:durs      = @()
 $script:qTitles   = @()
 $script:searchProc = $null
 $script:searchTmp  = $null
@@ -27,49 +26,9 @@ $script:radio      = $false
 $script:radioProc  = $null
 $script:radioTmp   = $null
 $script:radioBase  = ''
-$script:startIdx   = -1
-$script:nowIdx     = -1
-$script:frac       = 0.0
 
-# ---------- cores e fontes ----------
-$bg     = [Drawing.Color]::FromArgb(18, 18, 18)
-$panel  = [Drawing.Color]::FromArgb(40, 40, 40)
-$rowSel = [Drawing.Color]::FromArgb(48, 48, 52)
-$bar    = [Drawing.Color]::FromArgb(24, 24, 24)
-$fg     = [Drawing.Color]::FromArgb(235, 235, 235)
-$muted  = [Drawing.Color]::FromArgb(160, 160, 165)
-$green  = [Drawing.Color]::FromArgb(30, 215, 96)
+# ---------- cores ----------
 $font   = New-Object Drawing.Font('Segoe UI', 10)
-$fRow   = New-Object Drawing.Font('Segoe UI', 10.5)
-$fLogo  = New-Object Drawing.Font('Segoe UI', 17, [Drawing.FontStyle]::Bold)
-$fNow   = New-Object Drawing.Font('Segoe UI', 12, [Drawing.FontStyle]::Bold)
-$fSym   = New-Object Drawing.Font('Segoe UI Symbol', 14)
-$brBg    = New-Object Drawing.SolidBrush $bg
-$brSel   = New-Object Drawing.SolidBrush $rowSel
-$brFg    = New-Object Drawing.SolidBrush $fg
-$brMuted = New-Object Drawing.SolidBrush $muted
-$brGreen = New-Object Drawing.SolidBrush $green
-$brTrack = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(80, 80, 84))
-$GLYPH_PREV = [string][char]0x23EE; $GLYPH_NEXT = [string][char]0x23ED
-$GLYPH_PLAY = [string][char]0x25B6; $GLYPH_PAUSE = [string][char]0x23F8
-$GLYPH_NOTE = [string][char]0x266B
-
-function Fmt-Time($s) { '{0}:{1:00}' -f [int][math]::Floor($s / 60), [int]($s % 60) }
-
-function Set-RoundRegion($ctl, $radius) {
-    $w = $ctl.Width; $h = $ctl.Height; $d = $radius * 2
-    $p = New-Object Drawing.Drawing2D.GraphicsPath
-    $p.AddArc(0, 0, $d, $d, 180, 90); $p.AddArc($w - $d, 0, $d, $d, 270, 90)
-    $p.AddArc($w - $d, $h - $d, $d, $d, 0, 90); $p.AddArc(0, $h - $d, $d, $d, 90, 90)
-    $p.CloseFigure()
-    $ctl.Region = New-Object Drawing.Region $p
-}
-
-function Set-DoubleBuffered($ctl) {
-    $f = [Reflection.BindingFlags]::NonPublic -bor [Reflection.BindingFlags]::Instance
-    $pi = $ctl.GetType().GetProperty('DoubleBuffered', $f)
-    if ($pi) { $pi.SetValue($ctl, $true, $null) }
-}
 
 # ---------- helpers do mpv ----------
 function Ensure-Mpv {
@@ -124,7 +83,6 @@ function Query-Mpv {
 function Play-Index($i) {
     if ($i -lt 0 -or $i -ge $script:ids.Count) { return }
     Ensure-Mpv
-    $script:startIdx = $i
     if ($script:radio) {
         $script:qTitles = @($script:titles[$i])
         Send-Mpv ('{"command":["loadfile","https://www.youtube.com/watch?v=' + $script:ids[$i] + '","replace"]}' + "`n" + '{"command":["set_property","pause",false]}' + "`n")
@@ -174,206 +132,74 @@ function Finish-Radio {
         $script:qTitles += $parts[2]
         $added++
     }
-    if ($added) { Send-Mpv $sb.ToString() }
+    if ($added) { Send-Mpv $sb.ToString(); $status.Text = "Radio: +$added parecidas na fila." }
 }
 
 # ---------- janela ----------
 $form = New-Object Windows.Forms.Form
 $form.Text = 'beleleutify'
-$form.ClientSize = New-Object Drawing.Size(640, 620)
-$form.MinimumSize = New-Object Drawing.Size(560, 460)
-$form.BackColor = $bg; $form.ForeColor = $fg; $form.Font = $font
+$form.ClientSize = New-Object Drawing.Size(560, 480)
+$form.MinimumSize = New-Object Drawing.Size(460, 380)
+$form.Font = $font
 $form.StartPosition = 'CenterScreen'
-try { $form.Icon = [Drawing.Icon]::ExtractAssociatedIcon($script:MpvPath) } catch {}
+$cw = $form.ClientSize.Width; $ch = $form.ClientSize.Height
 
-# --- topo: logo + busca ---
-$top = New-Object Windows.Forms.Panel
-$top.Dock = 'Top'; $top.Height = 72
-Set-DoubleBuffered $top
-$top.Add_Paint({
-    $g = $_.Graphics
-    $rc = New-Object Drawing.Rectangle(0, 0, $top.Width, $top.Height)
-    $gb = New-Object Drawing.Drawing2D.LinearGradientBrush($rc, [Drawing.Color]::FromArgb(22, 92, 52), $bg, 90.0)
-    $g.FillRectangle($gb, $rc); $gb.Dispose()
-})
-$logo = New-Object Windows.Forms.Label
-$logo.Text = $GLYPH_NOTE + ' beleleutify'
-$logo.Font = $fLogo; $logo.ForeColor = $green; $logo.BackColor = [Drawing.Color]::Transparent
-$logo.AutoSize = $true; $logo.Location = New-Object Drawing.Point(14, 16)
-$top.Controls.Add($logo)
-
-$wrap = New-Object Windows.Forms.Panel
-$wrap.BackColor = $panel; $wrap.Height = 38; $wrap.Anchor = 'Top,Left,Right'
-$wrap.Location = New-Object Drawing.Point(200, 17)
 $box = New-Object Windows.Forms.TextBox
-$box.BorderStyle = 'None'; $box.BackColor = $panel; $box.ForeColor = $fg
-$box.Font = New-Object Drawing.Font('Segoe UI', 11)
-$box.Location = New-Object Drawing.Point(14, 8)
-$wrap.Controls.Add($box)
-$top.Controls.Add($wrap)
+$box.Location = New-Object Drawing.Point(12, 12)
+$box.Size = New-Object Drawing.Size(($cw - 104), 26)
+$box.Anchor = 'Top,Left,Right'
+$form.Controls.Add($box)
 
 $btnBuscar = New-Object Windows.Forms.Button
 $btnBuscar.Text = 'Buscar'
-$btnBuscar.Size = New-Object Drawing.Size(84, 38)
-$btnBuscar.FlatStyle = 'Flat'; $btnBuscar.FlatAppearance.BorderSize = 0
-$btnBuscar.BackColor = $green; $btnBuscar.ForeColor = [Drawing.Color]::Black
-$btnBuscar.Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
-$btnBuscar.Anchor = 'Top,Right'; $btnBuscar.Cursor = 'Hand'
-$top.Controls.Add($btnBuscar)
+$btnBuscar.Location = New-Object Drawing.Point(($cw - 84), 11)
+$btnBuscar.Size = New-Object Drawing.Size(72, 28)
+$btnBuscar.Anchor = 'Top,Right'
+$form.Controls.Add($btnBuscar)
 
-$layoutTop = {
-    $w = $top.ClientSize.Width
-    $btnBuscar.Location = New-Object Drawing.Point(($w - 98), 17)
-    $wrap.Width = [Math]::Max(120, $w - 200 - 108)
-    $box.Width = $wrap.Width - 28
-    Set-RoundRegion $wrap 19
-    Set-RoundRegion $btnBuscar 19
-}
-$top.Add_Resize($layoutTop)
-
-# --- rodape: player ---
-$bp = New-Object Windows.Forms.Panel
-$bp.Dock = 'Bottom'; $bp.Height = 128; $bp.BackColor = $bar
+$list = New-Object Windows.Forms.ListBox
+$list.Location = New-Object Drawing.Point(12, 48)
+$list.Size = New-Object Drawing.Size(($cw - 24), ($ch - 144))
+$list.BorderStyle = 'Fixed3D'
+$list.IntegralHeight = $false; $list.ItemHeight = 24
+$list.Anchor = 'Top,Bottom,Left,Right'
+$form.Controls.Add($list)
 
 $status = New-Object Windows.Forms.Label
-$status.Text = 'Busque uma musica ou cole um link do YouTube.'
-$status.Font = $fNow; $status.ForeColor = $fg; $status.BackColor = $bar
-$status.AutoEllipsis = $true; $status.Location = New-Object Drawing.Point(16, 10)
-$status.Size = New-Object Drawing.Size(600, 26)
-$bp.Controls.Add($status)
+$status.Text = 'Digite uma musica ou cole um link do YouTube.'
+$status.Location = New-Object Drawing.Point(12, ($ch - 90))
+$status.Size = New-Object Drawing.Size(($cw - 24), 20)
+$status.AutoEllipsis = $true
+$status.Anchor = 'Bottom,Left,Right'
+$form.Controls.Add($status)
 
-$prog = New-Object Windows.Forms.Panel
-$prog.Height = 14; $prog.Location = New-Object Drawing.Point(16, 42); $prog.BackColor = $bar
-$prog.Cursor = 'Hand'
-Set-DoubleBuffered $prog
-$prog.Add_Paint({
-    $g = $_.Graphics
-    $g.SmoothingMode = 'AntiAlias'
-    $g.FillRectangle($brTrack, 0, 5, $prog.Width, 4)
-    $fw = [int]($prog.Width * $script:frac)
-    if ($fw -gt 0) { $g.FillRectangle($brGreen, 0, 5, $fw, 4); $g.FillEllipse($brFg, [Math]::Max(0, $fw - 6), 1, 12, 12) }
-})
-$prog.Add_MouseDown({
-    if ($script:qTitles.Count) {
-        $pct = [int](100 * [Math]::Min(1.0, [Math]::Max(0.0, $_.X / [double]$prog.Width)))
-        Send-Mpv ('{"command":["seek",' + $pct + ',"absolute-percent"]}')
-    }
-})
-$bp.Controls.Add($prog)
-
-$tl = New-Object Windows.Forms.Label
-$tl.Text = '0:00'; $tl.ForeColor = $muted; $tl.BackColor = $bar; $tl.Size = New-Object Drawing.Size(60, 18)
-$tl.Font = New-Object Drawing.Font('Segoe UI', 8.5); $tl.Location = New-Object Drawing.Point(16, 58)
-$bp.Controls.Add($tl)
-$tr = New-Object Windows.Forms.Label
-$tr.Text = '0:00'; $tr.ForeColor = $muted; $tr.BackColor = $bar; $tr.Size = New-Object Drawing.Size(60, 18)
-$tr.Font = New-Object Drawing.Font('Segoe UI', 8.5); $tr.TextAlign = 'TopRight'
-$bp.Controls.Add($tr)
-
-function New-RoundBtn($text, $size, $back, $fore) {
+function New-Btn($text, $x) {
     $b = New-Object Windows.Forms.Button
-    $b.Text = $text; $b.Font = $fSym
-    $b.Size = New-Object Drawing.Size($size, $size)
-    $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0
-    $b.BackColor = $back; $b.ForeColor = $fore; $b.Cursor = 'Hand'
-    $b.UseCompatibleTextRendering = $false
-    Set-RoundRegion $b ($size / 2)
-    $bp.Controls.Add($b)
+    $b.Text = $text
+    $b.Location = New-Object Drawing.Point($x, ($ch - 62))
+    $b.Size = New-Object Drawing.Size(72, 28)
+    $b.Anchor = 'Bottom,Left'
+    $form.Controls.Add($b)
     return $b
 }
-$btnPrev  = New-RoundBtn $GLYPH_PREV 38 $bar $fg
-$btnPause = New-RoundBtn $GLYPH_PLAY 46 $fg ([Drawing.Color]::Black)
-$btnNext  = New-RoundBtn $GLYPH_NEXT 38 $bar $fg
-$btnPrev.FlatAppearance.MouseOverBackColor = $panel
-$btnNext.FlatAppearance.MouseOverBackColor = $panel
+$btnPrev  = New-Btn 'Anterior' 12
+$btnPause = New-Btn 'Pausar' 90
+$btnNext  = New-Btn 'Proxima' 168
 
 $chkRadio = New-Object Windows.Forms.CheckBox
-$chkRadio.Text = 'Radio'; $chkRadio.Appearance = 'Button'; $chkRadio.TextAlign = 'MiddleCenter'
-$chkRadio.FlatStyle = 'Flat'; $chkRadio.FlatAppearance.BorderSize = 0
-$chkRadio.FlatAppearance.CheckedBackColor = $green
-$chkRadio.BackColor = $panel; $chkRadio.ForeColor = $fg; $chkRadio.Cursor = 'Hand'
-$chkRadio.Font = New-Object Drawing.Font('Segoe UI', 9.5, [Drawing.FontStyle]::Bold)
-$chkRadio.Size = New-Object Drawing.Size(80, 30)
-$chkRadio.Add_CheckedChanged({
-    $script:radio = $chkRadio.Checked
-    $chkRadio.ForeColor = if ($chkRadio.Checked) { [Drawing.Color]::Black } else { $fg }
-})
-$bp.Controls.Add($chkRadio)
+$chkRadio.Text = 'Radio'
+$chkRadio.Location = New-Object Drawing.Point(248, ($ch - 60))
+$chkRadio.Size = New-Object Drawing.Size(64, 24)
+$chkRadio.Anchor = 'Bottom,Left'
+$chkRadio.Add_CheckedChanged({ $script:radio = $chkRadio.Checked })
+$form.Controls.Add($chkRadio)
 
-$volLbl = New-Object Windows.Forms.Label
-$volLbl.Text = 'Vol'; $volLbl.ForeColor = $muted; $volLbl.BackColor = $bar; $volLbl.AutoSize = $true
-$bp.Controls.Add($volLbl)
 $vol = New-Object Windows.Forms.TrackBar
 $vol.Minimum = 0; $vol.Maximum = 100; $vol.Value = 70; $vol.TickStyle = 'None'
-$vol.BackColor = $bar; $vol.Size = New-Object Drawing.Size(130, 30)
-$bp.Controls.Add($vol)
-
-$layoutBottom = {
-    $w = $bp.ClientSize.Width
-    $status.Width = $w - 32
-    $prog.Width = $w - 32
-    $tr.Location = New-Object Drawing.Point(($w - 76), 58)
-    $cx = [int]($w / 2)
-    $btnPause.Location = New-Object Drawing.Point(($cx - 23), 76)
-    $btnPrev.Location  = New-Object Drawing.Point(($cx - 23 - 16 - 38), 80)
-    $btnNext.Location  = New-Object Drawing.Point(($cx + 23 + 16), 80)
-    $chkRadio.Location = New-Object Drawing.Point(16, 84)
-    $vol.Location = New-Object Drawing.Point(($w - 146), 82)
-    $volLbl.Location = New-Object Drawing.Point(($w - 176), 88)
-    Set-RoundRegion $chkRadio 15
-}
-$bp.Add_Resize($layoutBottom)
-
-# --- lista de resultados ---
-$wrapList = New-Object Windows.Forms.Panel
-$wrapList.Dock = 'Fill'; $wrapList.Padding = New-Object Windows.Forms.Padding(12, 6, 12, 8)
-$list = New-Object Windows.Forms.ListBox
-$list.Dock = 'Fill'; $list.BackColor = $bg; $list.ForeColor = $fg; $list.BorderStyle = 'None'
-$list.DrawMode = 'OwnerDrawFixed'; $list.ItemHeight = 44; $list.IntegralHeight = $false
-Set-DoubleBuffered $list
-$wrapList.Controls.Add($list)
-
-$hint = New-Object Windows.Forms.Label
-$hint.Text = ($GLYPH_NOTE + "`r`n`r`nDigite o nome de uma musica`r`nou cole um link / playlist do YouTube")
-$hint.TextAlign = 'MiddleCenter'; $hint.ForeColor = $muted; $hint.BackColor = $bg
-$hint.Font = New-Object Drawing.Font('Segoe UI', 12)
-$hint.Dock = 'Fill'
-$wrapList.Controls.Add($hint)
-$hint.BringToFront()
-
-$sfTitle = New-Object Drawing.StringFormat
-$sfTitle.Trimming = 'EllipsisCharacter'; $sfTitle.FormatFlags = 'NoWrap'; $sfTitle.LineAlignment = 'Center'
-$sfDur = New-Object Drawing.StringFormat
-$sfDur.Alignment = 'Far'; $sfDur.LineAlignment = 'Center'
-$sfNum = New-Object Drawing.StringFormat
-$sfNum.Alignment = 'Center'; $sfNum.LineAlignment = 'Center'
-
-$list.Add_DrawItem({
-    $e = $_
-    if ($e.Index -lt 0 -or $e.Index -ge $script:titles.Count) { return }
-    $g = $e.Graphics; $r = $e.Bounds
-    $g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::ClearTypeGridFit
-    $sel = ($e.State -band [Windows.Forms.DrawItemState]::Selected) -ne 0
-    $playing = ($e.Index -eq $script:nowIdx)
-    $g.FillRectangle($(if ($sel) { $brSel } else { $brBg }), $r)
-    if ($playing) { $g.FillRectangle($brGreen, $r.X, $r.Y + 6, 3, $r.Height - 12) }
-    $tb = if ($playing) { $brGreen } else { $brFg }
-    $nb = if ($playing) { $brGreen } else { $brMuted }
-    $num = if ($playing) { $GLYPH_NOTE } else { [string]($e.Index + 1) }
-    $rx = [single]($r.X + 8);  $ry = [single]$r.Y;  $rh = [single]$r.Height
-    $g.DrawString($num, $fRow, $nb, (New-Object Drawing.RectangleF($rx, $ry, 34, $rh)), $sfNum)
-    $tx = [single]($r.X + 48); $tw = [single]($r.Width - 132)
-    $g.DrawString([string]$script:titles[$e.Index], $fRow, $tb, (New-Object Drawing.RectangleF($tx, $ry, $tw, $rh)), $sfTitle)
-    $d = if ($e.Index -lt $script:durs.Count) { [string]$script:durs[$e.Index] } else { '' }
-    $dx = [single]($r.Right - 78)
-    $g.DrawString($d, $fRow, $brMuted, (New-Object Drawing.RectangleF($dx, $ry, 70, $rh)), $sfDur)
-})
-
-$form.Controls.Add($wrapList)
-$form.Controls.Add($bp)
-$form.Controls.Add($top)
-$wrapList.BringToFront()
-& $layoutTop; & $layoutBottom
+$vol.Location = New-Object Drawing.Point(318, ($ch - 64))
+$vol.Size = New-Object Drawing.Size(($cw - 330), 30)
+$vol.Anchor = 'Bottom,Left,Right'
+$form.Controls.Add($vol)
 
 # ---------- busca ----------
 $doSearch = {
@@ -393,7 +219,6 @@ $doSearch = {
     )
     $script:searchProc = Start-Process $script:YtdlpPath -ArgumentList $args -PassThru -WindowStyle Hidden -RedirectStandardOutput $script:searchTmp
     $btnBuscar.Enabled = $false
-    $hint.Text = 'Buscando...'; $hint.Visible = $true
     $status.Text = 'Buscando...'
 }
 
@@ -402,7 +227,7 @@ function Finish-Search {
     try { $txt = [IO.File]::ReadAllText($script:searchTmp, [Text.Encoding]::UTF8) } catch {}
     Remove-Item $script:searchTmp -ErrorAction SilentlyContinue
     $script:searchProc = $null
-    $ids = @(); $titles = @(); $durs = @()
+    $ids = @(); $titles = @()
     $rows = @(); $n = 0
     function Norm($s) { (($s.ToLower().Normalize([Text.NormalizationForm]::FormD)) -replace '\p{Mn}', '') }
     $qw = @(((Norm $script:lastQuery) -split '\W+') | Where-Object { $_ })
@@ -432,20 +257,17 @@ function Finish-Search {
     foreach ($r in $rows) {
         $ids += $r.Id
         $titles += $r.Title
-        $durs += $r.Dur
-        [void]$list.Items.Add($r.Title)
+        $disp = if ($r.Dur) { "$($r.Title)  ($($r.Dur))" } else { $r.Title }
+        [void]$list.Items.Add($disp)
     }
-    $script:ids = $ids; $script:titles = $titles; $script:durs = $durs
-    $script:nowIdx = -1; $script:startIdx = -1
+    $script:ids = $ids; $script:titles = $titles
     $btnBuscar.Enabled = $true
     if ($ids.Count) {
-        $hint.Visible = $false
         $list.SelectedIndex = 0
         $status.Text = 'De dois cliques numa musica para tocar.'
         if ($script:autoplay) { $script:autoplay = $false; Play-Index 0 }
     } else {
-        $hint.Text = "Nada encontrado.`r`nConfira a internet ou tente outra busca."; $hint.Visible = $true
-        $status.Text = 'Nada encontrado.'
+        $status.Text = 'Nada encontrado. Confira a internet ou tente outra busca.'
     }
 }
 
@@ -472,23 +294,15 @@ $timer.Add_Tick({
         $t = if ($st.ContainsKey(2) -and $st[2] -ne 'null') { [int][double]$st[2] } else { -1 }
         $d = if ($st.ContainsKey(3) -and $st[3] -ne 'null') { [int][double]$st[3] } else { 0 }
         $paused = $st.ContainsKey(4) -and $st[4] -match 'true'
-        $new = if ($script:radio -or $script:qTitles.Count -eq 1) { if ($pos -eq 0) { $script:startIdx } else { -1 } } else { $script:startIdx + $pos }
-        if ($new -ne $script:nowIdx) { $script:nowIdx = $new; $list.Invalidate() }
-        $btnPause.Text = if ($paused) { $GLYPH_PLAY } else { $GLYPH_PAUSE }
         if ($t -lt 0) {
             $status.Text = 'Carregando: ' + $script:qTitles[$pos]
-            $script:frac = 0.0; $tl.Text = '0:00'; $tr.Text = '0:00'
         } else {
-            $status.Text = [string]$script:qTitles[$pos]
-            $tl.Text = Fmt-Time $t; $tr.Text = Fmt-Time $d
-            $script:frac = if ($d -gt 0) { [Math]::Min(1.0, $t / [double]$d) } else { 0.0 }
+            $state = if ($paused) { '[pausado]' } else { 'Tocando' }
+            $status.Text = ('{0} {1}:{2:00} / {3}:{4:00}  {5}' -f $state, [int]($t / 60), ($t % 60), [int]($d / 60), ($d % 60), $script:qTitles[$pos])
         }
-        $prog.Invalidate()
     } elseif ($script:qTitles.Count -and $pos -lt 0) {
         $status.Text = 'Fim da lista.'
-        $script:qTitles = @(); $script:frac = 0.0; $script:nowIdx = -1
-        $btnPause.Text = $GLYPH_PLAY; $tl.Text = '0:00'; $tr.Text = '0:00'
-        $prog.Invalidate(); $list.Invalidate()
+        $script:qTitles = @()
     }
 })
 
