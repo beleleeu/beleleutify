@@ -3,6 +3,7 @@
 #define _UNICODE
 #include <windows.h>
 #include <commctrl.h>
+#include <winhttp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -195,6 +196,64 @@ static void runYt(WCHAR *cmd, Results *res) {
     free(buf);
 }
 
+// ---------- busca direta no YouTube (WinHTTP): sem abrir o yt-dlp, bem mais rapido ----------
+static void jsonText(const char *s, char *out, size_t cap) {   // le string JSON ate a aspas final, desfazendo escapes
+    size_t o = 0;
+    for (; *s && *s != '"' && o + 4 < cap; s++) {
+        if (*s != '\\') { out[o++] = *s; continue; }
+        s++;
+        if (*s == 'u') {
+            unsigned c = 0; sscanf_s(s + 1, "%4x", &c); s += 4;
+            WCHAR w = (WCHAR)c; o += WideCharToMultiByte(CP_UTF8, 0, &w, 1, out + o, 4, NULL, NULL);
+        } else if (*s == 'n') out[o++] = ' ';
+        else out[o++] = *s;
+    }
+    out[o] = 0;
+}
+
+static void apiSearch(const WCHAR *q, Results *res) {
+    char u8[1500], body[2200];
+    WideCharToMultiByte(CP_UTF8, 0, q, -1, u8, sizeof u8, NULL, NULL);
+    int bl = sprintf_s(body, sizeof body,
+        "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20250101.00.00\",\"hl\":\"pt\"}},\"query\":\"%s\",\"params\":\"EgIQAQ==\"}", u8);
+    HINTERNET s = WinHttpOpen(L"Mozilla/5.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
+    if (!s) return;
+    WinHttpSetTimeouts(s, 4000, 4000, 4000, 8000);
+    HINTERNET c = WinHttpConnect(s, L"www.youtube.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"POST", L"/youtubei/v1/search?prettyPrint=false", NULL, NULL, NULL, WINHTTP_FLAG_SECURE) : NULL;
+    size_t cap = 1 << 20, n = 0;
+    char *buf = malloc(cap);
+    if (r && WinHttpSendRequest(r, L"Content-Type: application/json", (DWORD)-1, body, bl, bl, 0) && WinHttpReceiveResponse(r, NULL)) {
+        DWORD got;
+        while (n < cap - 1 && WinHttpReadData(r, buf + n, (DWORD)(cap - 1 - n), &got) && got) n += got;
+    }
+    buf[n] = 0;
+    if (r) WinHttpCloseHandle(r);
+    if (c) WinHttpCloseHandle(c);
+    WinHttpCloseHandle(s);
+    static const char key[] = "\"videoRenderer\":{\"videoId\":\"";
+    char *p = strstr(buf, key);
+    while (p && res->n < 20) {
+        char *id = p + sizeof key - 1, *next = strstr(id, key);
+        char *tt = strstr(id, "\"title\":{\"runs\":[{\"text\":\""), *lt = strstr(id, "\"lengthText\":{");
+        char *ds = lt ? strstr(lt, "\"simpleText\":\"") : NULL;
+        if (tt && ds && (!next || (tt < next && ds < next)) && strspn(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == 11) {
+            char title[400], dur[24];
+            jsonText(tt + 27, title, sizeof title);
+            jsonText(ds + 14, dur, sizeof dur);
+            Item *it = &res->it[res->n];
+            memcpy(it->id, id, 11); it->id[11] = 0;
+            WCHAR t[260] = L"", d[24] = L"";
+            MultiByteToWideChar(CP_UTF8, 0, title, -1, t, 260);
+            MultiByteToWideChar(CP_UTF8, 0, dur, -1, d, 24);
+            swprintf_s(it->text, 300, L"%s  (%s)", t, d);
+            res->n++;
+        }
+        p = next;
+    }
+    free(buf);
+}
+
 // ---------- busca ----------
 static DWORD WINAPI searcher(void *arg) {
     WCHAR *q = arg;
@@ -205,8 +264,9 @@ static DWORD WINAPI searcher(void *arg) {
         L"\"%s\" --ignore-config --flat-playlist --playlist-end %d --encoding utf-8 --no-warnings --js-runtimes node"
         L" --print \"%%(id)s\t%%(duration_string|)s\t%%(title)s\" -- \"%s%s\"",
         ytPath, link ? MAXR : 20, link ? L"" : L"ytsearch20:", q);
+    if (!link) apiSearch(q, res);                   // rapido; se falhar, cai no yt-dlp
     free(q);
-    runYt(cmd, res);
+    if (!res->n) runYt(cmd, res);
     PostMessageW(wnd, WM_RESULTS, 0, (LPARAM)res);
     return 0;
 }
