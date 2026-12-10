@@ -1,11 +1,14 @@
 // beleleutify: janela Win32 pura. Busca com yt-dlp, toca so o audio com mpv.
 #define UNICODE
 #define _UNICODE
+#include <winsock2.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <commctrl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "resolver_py.h"
 
 #define MAXR 100
 #define WM_RESULTS (WM_APP + 1)
@@ -356,6 +359,39 @@ static int findPython(WCHAR *out) {
     return 0;
 }
 
+// Tenta o resolvedor persistente (yt-dlp ja carregado). Se responder, sai com o codigo dele.
+static void viaDaemon(const WCHAR *dir) {
+    WCHAR pf[MAX_PATH]; swprintf_s(pf, MAX_PATH, L"%s\\resolver.port", dir);
+    char info[128] = ""; DWORD got = 0;
+    HANDLE h = CreateFileW(pf, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    ReadFile(h, info, sizeof info - 1, &got, NULL); CloseHandle(h);
+    info[got] = 0;
+    char *tok = strchr(info, ' '); if (!tok) return;
+    *tok++ = 0;
+    WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
+    SOCKET sk = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = { 0 };
+    a.sin_family = AF_INET; a.sin_port = htons((u_short)atoi(info)); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (sk == INVALID_SOCKET || connect(sk, (struct sockaddr *)&a, sizeof a)) return;
+    int n; LPWSTR *av = CommandLineToArgvW(GetCommandLineW(), &n);
+    static char req[16384]; int o = sprintf_s(req, sizeof req, "%s\n", tok);
+    for (int i = 1; i < n && o < (int)sizeof req - 2000; i++) {
+        o += WideCharToMultiByte(CP_UTF8, 0, av[i], -1, req + o, 1900, NULL, NULL) - 1;
+        req[o++] = '\n';
+    }
+    send(sk, req, o, 0);
+    shutdown(sk, SD_SEND);
+    static char buf[65536]; int r, first = 1; DWORD code = 1, w;
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    while ((r = recv(sk, buf, sizeof buf, 0)) > 0) {
+        int off = 0;
+        if (first) { code = (unsigned char)buf[0]; off = 1; first = 0; }
+        if (r > off && out && out != INVALID_HANDLE_VALUE) WriteFile(out, buf + off, r - off, &w, NULL);
+    }
+    closesocket(sk);
+    if (!first) ExitProcess(code);                  // sem resposta: segue pelo caminho normal
+}
 // Quando este mesmo exe e chamado como "yt-dlp.exe" (pelo mpv), so repassa para python + yt-dlp.pyz.
 static int wrapperMode(void) {
     GetModuleFileNameW(NULL, selfPath, MAX_PATH);
@@ -369,6 +405,7 @@ static int wrapperMode(void) {
     if (*rest == L'"') { rest = wcschr(rest + 1, L'"'); if (rest) rest++; }
     else { while (*rest && *rest != L' ') rest++; }
     if (!rest) rest = L"";
+    if (exists(zip)) viaDaemon(dir);
     if (findPython(py) && exists(zip)) swprintf_s(cmd, 8192, L"\"%s\" \"%s\"%s", py, zip, rest);
     else if (locate(L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Packages\\yt-dlp.yt-dlp_Microsoft.Winget.Source_8wekyb3d8bbwe\\yt-dlp.exe", L"yt-dlp.exe", real)
              && _wcsicmp(real, selfPath)) swprintf_s(cmd, 8192, L"\"%s\"%s", real, rest);
@@ -410,8 +447,20 @@ static void setupFast(void) {
     int py_ok = findPython(py);
     if (py_ok && !exists(zip)) CloseHandle(CreateThread(NULL, 0, fetchPyz, NULL, 0, NULL));
     if (py_ok && exists(zip) && exists(wrap)) {
+        WCHAR rp[MAX_PATH], pf[MAX_PATH], dcmd[2400];
+        swprintf_s(rp, MAX_PATH, L"%s\\resolver.py", dataDir);
+        swprintf_s(pf, MAX_PATH, L"%s\\resolver.port", dataDir);
+        DeleteFileW(pf);
+        HANDLE fh = CreateFileW(rp, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+        if (fh != INVALID_HANDLE_VALUE) {
+            DWORD w;
+            for (int i = 0; RESOLVER_PY[i]; i++) WriteFile(fh, RESOLVER_PY[i], (DWORD)strlen(RESOLVER_PY[i]), &w, NULL);
+            CloseHandle(fh);
+            swprintf_s(dcmd, 2400, L"\"%s\" \"%s\" \"%s\" \"%s\"", py, rp, zip, pf);
+            spawn(dcmd, NULL);                      // fica vivo ate a janela fechar (job)
+        }
         wcscpy_s(ytHook, MAX_PATH, wrap);
-        swprintf_s(ytRun, 1400, L"\"%s\" \"%s\"", py, zip);
+        swprintf_s(ytRun, 1400, L"\"%s\"", wrap);
     } else {
         wcscpy_s(ytHook, MAX_PATH, ytPath);
         swprintf_s(ytRun, 1400, L"\"%s\"", ytPath);
