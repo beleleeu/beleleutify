@@ -21,7 +21,6 @@ typedef struct { int gen; char id[16]; } RadioArg;
 static HWND wnd, edit, go, list, prevB, pauseB, nextB, radioB, vol, status;
 static HANDLE job, mpv;
 static WCHAR mpvPath[MAX_PATH], ytPath[MAX_PATH], pipeName[64];
-static WCHAR ytRun[1400], ytHook[MAX_PATH], dataDir[MAX_PATH], selfPath[MAX_PATH];
 static Item shown[MAXR], queue[MAXR];
 static int nShown, nQueue, autoplay, busy, radioGen, dpi = 96;
 
@@ -86,11 +85,10 @@ static int startMpv(void) {
     swprintf_s(cmd, 2048,
         L"\"%s\" --no-config --idle=yes --no-video --force-window=no --terminal=no --osc=no"
         L" --load-stats-overlay=no --load-console=no --load-commands=no --load-select=no --load-positioning=no --load-auto-profiles=no --media-controls=no"
-        L" --audio-display=no --sid=no --demuxer-max-bytes=32MiB --demuxer-max-back-bytes=2MiB --prefetch-playlist=yes --cache=yes --cache-pause=no"
-        L" --demuxer-lavf-probesize=65536 --demuxer-lavf-analyzeduration=0.2 --demuxer-readahead-secs=30 --network-timeout=10"
-        L" --ytdl-format=bestaudio/best --ytdl-raw-options=js-runtimes=node,no-playlist=,extractor-args=youtube:player_client=android_vr"
+        L" --audio-display=no --sid=no --demuxer-max-bytes=6MiB --demuxer-max-back-bytes=2MiB"
+        L" --ytdl-format=bestaudio/best --ytdl-raw-options=js-runtimes=node,no-playlist="
         L" \"--script-opts=ytdl_hook-ytdl_path=%s\" --volume=%d --input-ipc-server=%s",
-        mpvPath, ytHook, (int)SendMessageW(vol, TBM_GETPOS, 0, 0), pipeName);
+        mpvPath, ytPath, (int)SendMessageW(vol, TBM_GETPOS, 0, 0), pipeName);
     mpv = spawn(cmd, NULL);
     return mpv != NULL;
 }
@@ -203,9 +201,9 @@ static DWORD WINAPI searcher(void *arg) {
     int link = !_wcsnicmp(q, L"http://", 7) || !_wcsnicmp(q, L"https://", 8);
     static WCHAR cmd[2048];
     swprintf_s(cmd, 2048,
-        L"%s --ignore-config --flat-playlist --playlist-end %d --encoding utf-8 --no-warnings --js-runtimes node"
+        L"\"%s\" --ignore-config --flat-playlist --playlist-end %d --encoding utf-8 --no-warnings --js-runtimes node"
         L" --print \"%%(id)s\t%%(duration_string|)s\t%%(title)s\" -- \"%s%s\"",
-        ytRun, link ? MAXR : 20, link ? L"" : L"ytsearch20:", q);
+        ytPath, link ? MAXR : 20, link ? L"" : L"ytsearch20:", q);
     free(q);
     runYt(cmd, res);
     PostMessageW(wnd, WM_RESULTS, 0, (LPARAM)res);
@@ -220,9 +218,9 @@ static DWORD WINAPI radioer(void *arg) {
     WCHAR cmd[2048], id[16];
     MultiByteToWideChar(CP_UTF8, 0, a->id, -1, id, 16);
     swprintf_s(cmd, 2048,
-        L"%s --ignore-config --flat-playlist --playlist-end 30 --encoding utf-8 --no-warnings --js-runtimes node"
+        L"\"%s\" --ignore-config --flat-playlist --playlist-end 30 --encoding utf-8 --no-warnings --js-runtimes node"
         L" --print \"%%(id)s\t%%(duration_string|)s\t%%(title)s\" -- \"https://www.youtube.com/watch?v=%s&list=RD%s\"",
-        ytRun, id, id);
+        ytPath, id, id);
     free(a);
     runYt(cmd, res);
     PostMessageW(wnd, WM_RADIO, 0, (LPARAM)res);
@@ -337,90 +335,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-// ---------- yt-dlp rapido: o .exe empacotado leva ~3s so para abrir; pelo Python cai para ~1s ----------
-static int findPython(WCHAR *out) {
-    static const WCHAR *bases[] = { L"%ProgramFiles%\\Python3*", L"%LOCALAPPDATA%\\Programs\\Python\\Python3*" };
-    for (int i = 0; i < 2; i++) {
-        WCHAR pat[MAX_PATH], dir[MAX_PATH];
-        ExpandEnvironmentStringsW(bases[i], pat, MAX_PATH);
-        wcscpy_s(dir, MAX_PATH, pat);
-        WCHAR *sl = wcsrchr(dir, L'\\'); if (sl) *sl = 0;
-        WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        do {
-            swprintf_s(out, MAX_PATH, L"%s\\%s\\python.exe", dir, fd.cFileName);
-            if (exists(out)) { FindClose(h); return 1; }
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    return 0;
-}
-
-// Quando este mesmo exe e chamado como "yt-dlp.exe" (pelo mpv), so repassa para python + yt-dlp.pyz.
-static int wrapperMode(void) {
-    GetModuleFileNameW(NULL, selfPath, MAX_PATH);
-    WCHAR *name = wcsrchr(selfPath, L'\\');
-    if (!name || _wcsicmp(name + 1, L"yt-dlp.exe")) return 0;
-    WCHAR dir[MAX_PATH], py[MAX_PATH], zip[MAX_PATH], real[MAX_PATH];
-    wcscpy_s(dir, MAX_PATH, selfPath); *wcsrchr(dir, L'\\') = 0;
-    swprintf_s(zip, MAX_PATH, L"%s\\yt-dlp.pyz", dir);
-    static WCHAR cmd[8192];
-    const WCHAR *rest = GetCommandLineW();
-    if (*rest == L'"') { rest = wcschr(rest + 1, L'"'); if (rest) rest++; }
-    else { while (*rest && *rest != L' ') rest++; }
-    if (!rest) rest = L"";
-    if (findPython(py) && exists(zip)) swprintf_s(cmd, 8192, L"\"%s\" \"%s\"%s", py, zip, rest);
-    else if (locate(L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Packages\\yt-dlp.yt-dlp_Microsoft.Winget.Source_8wekyb3d8bbwe\\yt-dlp.exe", L"yt-dlp.exe", real)
-             && _wcsicmp(real, selfPath)) swprintf_s(cmd, 8192, L"\"%s\"%s", real, rest);
-    else ExitProcess(1);
-    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
-    STARTUPINFOW si = { sizeof si };
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    PROCESS_INFORMATION pi;
-    if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) ExitProcess(1);
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
-    ExitProcess(code);
-}
-
-static DWORD WINAPI fetchPyz(void *arg) {           // baixa o yt-dlp (3 MB) uma unica vez; vale a partir da proxima abertura
-    WCHAR zip[MAX_PATH], part[MAX_PATH], cmd[1200];
-    swprintf_s(zip, MAX_PATH, L"%s\\yt-dlp.pyz", dataDir);
-    swprintf_s(part, MAX_PATH, L"%s\\yt-dlp.part", dataDir);
-    swprintf_s(cmd, 1200, L"curl.exe -sL --max-time 120 -o \"%s\" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp", part);
-    HANDLE p = spawn(cmd, NULL);
-    if (p) { WaitForSingleObject(p, 130000); CloseHandle(p); }
-    WIN32_FILE_ATTRIBUTE_DATA a;
-    if (GetFileAttributesExW(part, GetFileExInfoStandard, &a) && a.nFileSizeLow > 1000000) MoveFileExW(part, zip, MOVEFILE_REPLACE_EXISTING);
-    else DeleteFileW(part);
-    return 0;
-}
-
-static void setupFast(void) {
-    WCHAR py[MAX_PATH], zip[MAX_PATH], wrap[MAX_PATH];
-    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\beleleutify", dataDir, MAX_PATH);
-    CreateDirectoryW(dataDir, NULL);
-    swprintf_s(zip, MAX_PATH, L"%s\\yt-dlp.pyz", dataDir);
-    swprintf_s(wrap, MAX_PATH, L"%s\\yt-dlp.exe", dataDir);
-    GetModuleFileNameW(NULL, selfPath, MAX_PATH);
-    CopyFileW(selfPath, wrap, FALSE);               // atualiza o wrapper; falha inofensiva se estiver em uso
-    int py_ok = findPython(py);
-    if (py_ok && !exists(zip)) CloseHandle(CreateThread(NULL, 0, fetchPyz, NULL, 0, NULL));
-    if (py_ok && exists(zip) && exists(wrap)) {
-        wcscpy_s(ytHook, MAX_PATH, wrap);
-        swprintf_s(ytRun, 1400, L"\"%s\" \"%s\"", py, zip);
-    } else {
-        wcscpy_s(ytHook, MAX_PATH, ytPath);
-        swprintf_s(ytRun, 1400, L"\"%s\"", ytPath);
-    }
-}
-
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR args, int show) {
-    if (wrapperMode()) return 0;
-    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     dpi = GetDpiForSystem();
     if (!locate(L"%ProgramFiles%\\MPV Player\\mpv.exe", L"mpv.exe", mpvPath) ||
@@ -428,7 +343,6 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR args, int show) {
         MessageBoxW(NULL, L"Falta o mpv ou o yt-dlp. Instale com:\n\nwinget install shinchiro.mpv\nwinget install yt-dlp.yt-dlp", L"beleleutify", MB_ICONERROR);
         return 1;
     }
-    setupFast();
     swprintf_s(pipeName, 64, L"\\\\.\\pipe\\beleleutify-%lu", GetCurrentProcessId());
     job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = { 0 };
@@ -462,7 +376,6 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR args, int show) {
     SetFocus(edit);
     RECT rc; GetClientRect(wnd, &rc); layout(rc.right, rc.bottom);
     CloseHandle(CreateThread(NULL, 0, poller, NULL, 0, NULL));
-    startMpv();                                     // mpv ja aquecido: a 1a musica nao paga a abertura
     if (args && args[0]) { SetWindowTextW(edit, args); autoplay = 1; search(); }
 
     MSG msg;
