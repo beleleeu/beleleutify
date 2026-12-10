@@ -85,8 +85,9 @@ static int startMpv(void) {
     swprintf_s(cmd, 2048,
         L"\"%s\" --no-config --idle=yes --no-video --force-window=no --terminal=no --osc=no"
         L" --load-stats-overlay=no --load-console=no --load-commands=no --load-select=no --load-positioning=no --load-auto-profiles=no --media-controls=no"
-        L" --audio-display=no --sid=no --demuxer-max-bytes=6MiB --demuxer-max-back-bytes=2MiB"
-        L" --ytdl-format=bestaudio/best --ytdl-raw-options=js-runtimes=node,no-playlist="
+        L" --audio-display=no --sid=no --demuxer-max-bytes=32MiB --demuxer-max-back-bytes=2MiB --prefetch-playlist=yes --cache=yes --cache-pause=no"
+        L" --demuxer-lavf-probesize=65536 --demuxer-lavf-analyzeduration=0.2 --demuxer-readahead-secs=30 --network-timeout=10"
+        L" --ytdl-format=bestaudio/best --ytdl-raw-options=js-runtimes=node,no-playlist=,extractor-args=youtube:player_client=android_vr"
         L" \"--script-opts=ytdl_hook-ytdl_path=%s\" --volume=%d --input-ipc-server=%s",
         mpvPath, ytPath, (int)SendMessageW(vol, TBM_GETPOS, 0, 0), pipeName);
     mpv = spawn(cmd, NULL);
@@ -376,6 +377,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR args, int show) {
     SetFocus(edit);
     RECT rc; GetClientRect(wnd, &rc); layout(rc.right, rc.bottom);
     CloseHandle(CreateThread(NULL, 0, poller, NULL, 0, NULL));
+    startMpv();                                     // mpv ja aquecido: a 1a musica nao paga a abertura
     if (args && args[0]) { SetWindowTextW(edit, args); autoplay = 1; search(); }
 
     MSG msg;
